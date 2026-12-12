@@ -7,6 +7,16 @@ on:
         description: fanchmwrt 分支/标签
         required: false
         default: fanchmwrt-25.12.6
+      feed_repo:
+        description: 固件内 apk 软件源
+        required: false
+        default: openwrt-tuna
+        type: choice
+        options:
+          - openwrt-tuna
+          - openwrt-nju
+          - immortalwrt-nju
+          - upstream
   push:
     branches: [main]
     paths:
@@ -58,6 +68,7 @@ jobs:
       - name: 编译固件
         env:
           INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+          INPUT_FEED_REPO: ${{ inputs.feed_repo }}
         run: bash scripts/build.sh
 
       - name: 构建结果概览

@@ -1,0 +1,29 @@
+#!/bin/sh
+# 给 apk 源加一份国内备用镜像：主源（清华）在前，南大（备）在后。
+# base-files 生成的 distfeeds.list 里只有主源地址，这里按同样路径追加南大地址；
+# 两套索引内容一致（同一份 OpenWrt 25.12.6），apk 按顺序优先取主源。
+F="${DISTFEEDS:-/etc/apk/repositories.d/distfeeds.list}"
+[ -f "$F" ] || exit 0
+
+# 已经是南大单源、或已加过备用源，就不再动
+grep -q '^https://mirror.nju.edu.cn/' "$F" && exit 0
+
+TMP=/tmp/.distfeeds.nju
+: > "$TMP"
+while IFS= read -r line; do
+	case "$line" in
+		https://mirrors.tuna.tsinghua.edu.cn/openwrt/*)
+			printf '%s\n' "https://mirror.nju.edu.cn/openwrt/${line#https://mirrors.tuna.tsinghua.edu.cn/openwrt/}" >> "$TMP"
+			;;
+		https://downloads.openwrt.org/*)
+			printf '%s\n' "https://mirror.nju.edu.cn/openwrt/${line#https://downloads.openwrt.org/}" >> "$TMP"
+			;;
+	esac
+done < "$F"
+
+if [ -s "$TMP" ]; then
+	cat "$TMP" >> "$F"
+fi
+rm -f "$TMP"
+
+exit 0
