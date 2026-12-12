@@ -54,7 +54,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang flex bison g++ gawk \
             gettext git libncurses-dev libssl-dev python3-setuptools \
-            python3-pyelftools rsync swig unzip zlib1g-dev file wget ccache
+            python3-pyelftools rsync swig unzip zlib1g-dev file wget ccache \
+            gcc-multilib libc6-dev-i386
 
       - name: 缓存 ccache
         uses: actions/cache@v4

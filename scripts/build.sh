@@ -90,6 +90,9 @@ make defconfig
 # 同理 CONFIG_VERSION_REPO 也会被丢，软件源改由命令行变量 VERSION_REPO 传入。
 
 log "包选择校验"
+# luajit2 在 32 位目标上要用 -m32 编译 host 工具（host/minilua），
+# 依赖 runner 装了 gcc-multilib，否则会报 bits/libc-header-start.h 缺失
+grep -E '^CONFIG_PACKAGE_(luajit2|lua|luci-compat|luci-lua-runtime)=' .config | sed 's/^/  /' || true
 missing=0
 while IFS= read -r pkg || [ -n "$pkg" ]; do
 	pkg="${pkg%%#*}"
