@@ -1,0 +1,10 @@
+{
+  "admin/system/fwbuilder-extroot": {
+    "title": "Extroot 扩容",
+    "order": 95,
+    "action": {
+      "type": "view",
+      "path": "fwbuilder-extroot/main"
+    }
+  }
+}

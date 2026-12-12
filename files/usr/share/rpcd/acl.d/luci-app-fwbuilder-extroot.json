@@ -1,0 +1,15 @@
+{
+  "luci-app-fwbuilder-extroot": {
+    "description": "Grant access to fwbuilder extroot management",
+    "read": {
+      "ubus": {
+        "luci.fwbuilder-extroot": [ "status", "devices" ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "luci.fwbuilder-extroot": [ "apply", "disable" ]
+      }
+    }
+  }
+}

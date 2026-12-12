@@ -1,0 +1,301 @@
+#!/bin/sh
+# luci.fwbuilder-extroot 的 rpcd 后端。
+#
+# 提供四个 ubus 方法：
+#   status  当前 /overlay 状态
+#   devices 可用的 USB 存储设备
+#   apply   把指定设备配置为 extroot（格式化 + 转移数据 + 写 fstab），不重启
+#   disable 关闭 extroot（enabled=0）
+#
+# 与「首启脚本自动配置」的本质区别：这里由用户在 LuCI 里主动点击触发，
+# 此时系统已稳定运行，overlay 的 work 目录状态一致，不会出现首启阶段
+# 复制 overlay 源目录导致的可写层损坏。
+#
+# 约定：任何一步失败都回滚 fstab 并返回错误，不留半成品配置。
+
+# jshn.sh 由 libubox 提供，LuCI 必然带它；缺失时给明确错误而不是静默失败
+if [ ! -f /usr/share/libubox/jshn.sh ]; then
+	echo '{ "error": "缺少 /usr/share/libubox/jshn.sh（libubox 未安装）" }'
+	exit 1
+fi
+. /usr/share/libubox/jshn.sh
+
+OVERLAY_MNT=/overlay
+WORK_MNT=/mnt/fwb-extroot
+LOG=/tmp/fwb-extroot.log
+
+# ---------- 内部工具 ----------
+
+# 当前挂载在 /overlay 的设备
+ovl_dev() {
+	awk '$2=="/overlay"{print $1; exit}' /proc/mounts 2>/dev/null
+}
+
+ovl_fstype() {
+	awk '$2=="/overlay"{print $3; exit}' /proc/mounts 2>/dev/null
+}
+
+# 是否已处于 extroot（设备不是 MTD/UBI 即为外部存储）
+is_extroot() {
+	case "$(ovl_dev)" in
+		/dev/mtdblock*|/dev/ubi*|"") echo 0 ;;
+		*) echo 1 ;;
+	esac
+}
+
+# 字节数转人类可读
+human() {
+	local n="$1"
+	[ -n "$n" ] || { echo "?"; return; }
+	awk -v n="$n" 'BEGIN{
+		split("B KiB MiB GiB TiB", u, " ");
+		i = 1;
+		while (n >= 1024 && i < 5) { n /= 1024; i++ }
+		printf (i == 1 ? "%d %s" : "%.1f %s"), n, u[i]
+	}'
+}
+
+# df 取容量（单位 KiB）；未挂载的设备 df 会失败，改从 sysfs 读分区大小
+df_kb() {
+	df -k "$1" 2>/dev/null | awk 'NR==2{print $2, $3, $4}'
+}
+
+# 块设备容量（KiB），不依赖是否已挂载。/sys/class/block/<dev>/size 是 512 字节扇区数。
+block_size_kb() {
+	local name sectors
+	name=$(basename "$1")
+	sectors=$(cat "/sys/class/block/$name/size" 2>/dev/null)
+	[ -n "$sectors" ] || { echo 0; return; }
+	echo $((sectors / 2))
+}
+
+# 设备已挂载就返回 df 容量，否则返回 sysfs 容量（仅大小，used/avail 给 0）
+cap_kb() {
+	local a b c
+	read -r a b c <<EOF
+$(df_kb "$1")
+EOF
+	if [ -n "$a" ] && [ "$a" != "0" ]; then
+		echo "$a $b $c"
+	else
+		echo "$(block_size_kb "$1") 0 0"
+	fi
+}
+
+# 判断某块设备是否在 USB 总线上
+is_usb_dev() {
+	local name="$1"
+	case "$(readlink -f "/sys/block/$name" 2>/dev/null)" in
+		*/usb*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+# ---------- ubus 方法 ----------
+
+do_status() {
+	local dev fstype ext size used avail set
+
+	dev=$(ovl_dev)
+	fstype=$(ovl_fstype)
+	ext=$(is_extroot)
+	read -r size used avail <<EOF
+$(df_kb /overlay)
+EOF
+
+	set=$(uci -q get fstab.extroot.enabled 2>/dev/null)
+	[ -n "$set" ] || set="0"
+
+	json_init
+	json_add_string "device" "${dev:-none}"
+	json_add_string "fstype" "${fstype:-none}"
+	json_add_int "is_extroot" "$ext"
+	json_add_int "size_kb" "${size:-0}"
+	json_add_int "used_kb" "${used:-0}"
+	json_add_int "avail_kb" "${avail:-0}"
+	json_add_string "size_h" "$(human "$(( ${size:-0} * 1024 ))")"
+	json_add_string "used_h" "$(human "$(( ${used:-0} * 1024 ))")"
+	json_add_string "avail_h" "$(human "$(( ${avail:-0} * 1024 ))")"
+	json_add_int "fstab_enabled" "$set"
+	json_dump
+}
+
+do_devices() {
+	local d name p info uuid type
+
+	json_init
+	json_add_array "devices"
+
+	for d in /sys/block/sd*; do
+		[ -d "$d" ] || continue
+		name=$(basename "$d")
+		is_usb_dev "$name" || continue
+
+		# 优先用第一个分区，没有分区才用整盘
+		for p in "/dev/${name}1" "/dev/$name"; do
+			[ -b "$p" ] || continue
+			info=$(block info "$p" 2>/dev/null)
+			uuid=$(echo "$info" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+			type=$(echo "$info" | sed -n 's/.*TYPE="\([^"]*\)".*/\1/p')
+			read -r size used avail <<EOF
+$(cap_kb "$p")
+EOF
+			json_add_object
+			json_add_string "device" "$p"
+			json_add_string "uuid" "${uuid:-}"
+			json_add_string "fstype" "${type:-未知}"
+			json_add_int "size_kb" "${size:-0}"
+			json_add_string "size_h" "$(human "$(( ${size:-0} * 1024 ))")"
+			json_close_object
+			break
+		done
+	done
+
+	json_close_array
+	json_dump
+}
+
+# 失败：回滚 fstab 并返回错误
+fail() {
+	local msg="$1"
+	rm -f "$WORK_MNT/.fwb-mark" 2>/dev/null
+	umount "$WORK_MNT" 2>/dev/null
+	rmdir "$WORK_MNT" 2>/dev/null
+	uci -q delete fstab.extroot 2>/dev/null
+	uci commit fstab 2>/dev/null
+
+	json_init
+	json_add_int "ok" 0
+	json_add_string "error" "$msg"
+	json_add_string "log" "$LOG"
+	json_dump
+}
+
+# 成功：返回提示，不重启（重启时机交给用户）
+ok_result() {
+	local dev="$1" uuid="$2"
+	json_init
+	json_add_int "ok" 1
+	json_add_string "device" "$dev"
+	json_add_string "uuid" "$uuid"
+	json_add_string "message" "已配置完成，请重启后生效"
+	json_dump
+}
+
+do_apply() {
+	local input dev uuid type ok
+	read -r input
+	dev=$(jsonfilter -s "$input" -e '@.device' 2>/dev/null)
+
+	: > "$LOG"
+	echo "=== fwbuilder extroot $(date) ===" >> "$LOG"
+	echo "目标设备: $dev" >> "$LOG"
+
+	# ---- 校验 ----
+	[ -n "$dev" ] || { fail "未指定设备"; return; }
+	[ -b "$dev" ] || { fail "设备不存在或不是块设备：$dev"; return; }
+	case "$dev" in
+		/dev/sd*|/dev/mmcblk*) ;;
+		*) fail "仅支持 /dev/sd* 与 /dev/mmcblk* 设备"; return ;;
+	esac
+	# 拒绝把当前正在用的 overlay 设备再次格式化
+	if [ "$dev" = "$(ovl_dev)" ]; then
+		fail "该设备正是当前 /overlay，禁止重复格式化"
+		return
+	fi
+	# 必须是 USB 设备
+	_is_usb() { case "$(readlink -f "/sys/block/$(basename "$1" | sed 's/[0-9]*$//')" 2>/dev/null)" in */usb*) return 0;; *) return 1;; esac; }
+	_is_usb "$dev" || { fail "该设备不在 USB 总线上，拒绝操作：$dev"; return; }
+
+	ok=1
+
+	# ---- 1. 卸载 ----
+	umount "$dev" 2>/dev/null
+	echo "umount 完成" >> "$LOG"
+
+	# ---- 2. 无条件格式化 ----
+	echo "开始格式化（原有数据全部清空）" >> "$LOG"
+	if ! mkfs.ext4 -F "$dev" >> "$LOG" 2>&1; then
+		fail "格式化失败，详见 $LOG"
+		return
+	fi
+
+	# ---- 3. 转移 overlay 数据 ----
+	# 分两步走而不是用管道：管道的 $? 是最后一个命令的退出码，
+	# 若第一个 tar 读取失败、第二个 tar 从空流解压成功，会被误判为整体成功。
+	mkdir -p "$WORK_MNT" 2>/dev/null
+	if ! mount "$dev" "$WORK_MNT" >> "$LOG" 2>&1; then
+		fail "挂载新文件系统失败"
+		return
+	fi
+	echo "开始转移 /overlay 数据" >> "$LOG"
+	if ! tar -C "$OVERLAY_MNT" -cf /tmp/fwb-ovl.tar . 2>>"$LOG"; then
+		rm -f /tmp/fwb-ovl.tar
+		fail "读取 overlay 数据失败"
+		return
+	fi
+	if ! tar -C "$WORK_MNT" -xf /tmp/fwb-ovl.tar 2>>"$LOG"; then
+		rm -f /tmp/fwb-ovl.tar
+		fail "写入新文件系统失败"
+		return
+	fi
+	rm -f /tmp/fwb-ovl.tar
+	# 关键：删掉 U 盘副本里的 uci-defaults 残留，避免重启后重复执行
+	rm -f "$WORK_MNT/upper/etc/uci-defaults/zz-custom-firstboot" 2>/dev/null
+	umount "$WORK_MNT" 2>/dev/null
+	rmdir "$WORK_MNT" 2>/dev/null
+
+	# ---- 4. 取 UUID（格式化后才会生成新 UUID）----
+	uuid=$(block info "$dev" 2>/dev/null | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+	if [ -z "$uuid" ]; then
+		fail "格式化后未取到 UUID"
+		return
+	fi
+	echo "UUID=$uuid" >> "$LOG"
+
+	# ---- 5. 写 fstab（字段名必须是 uuid，device 会被当设备路径解析而失败）----
+	uci -q delete fstab.extroot 2>/dev/null
+	uci set fstab.extroot='mount'
+	uci set fstab.extroot.uuid="$uuid"
+	uci set fstab.extroot.target='/overlay'
+	uci set fstab.extroot.enabled='1'
+	uci set fstab.extroot.fstype='ext4'
+	uci set fstab.extroot.options='rw,noatime'
+	uci set fstab.@global[0].delay_root='15'
+	if ! uci commit fstab; then
+		fail "写入 fstab 失败"
+		return
+	fi
+	echo "fstab 已写入" >> "$LOG"
+
+	ok_result "$dev" "$uuid"
+}
+
+do_disable() {
+	uci -q delete fstab.extroot 2>/dev/null
+	uci set fstab.extroot='mount'
+	uci set fstab.extroot.enabled='0'
+	uci commit fstab 2>/dev/null
+
+	json_init
+	json_add_int "ok" 1
+	json_add_string "message" "已关闭 extroot，重启后回到 Flash 的 overlay"
+	json_dump
+}
+
+# ---------- rpcd 入口 ----------
+
+case "$1" in
+	list)
+		echo '{ "status": {}, "devices": {}, "apply": { "device": "str" }, "disable": {} }'
+		;;
+	call)
+		case "$2" in
+			status)  do_status ;;
+			devices) do_devices ;;
+			apply)   do_apply ;;
+			disable) do_disable ;;
+			*)       echo '{ "error": "unknown method" }' ;;
+		esac
+		;;
+esac

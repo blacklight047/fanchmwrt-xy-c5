@@ -1,0 +1,87 @@
+name: 构建 XiaoYu XY-C5 固件
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: fanchmwrt 分支/标签
+        required: false
+        default: fanchmwrt-25.12.6
+  push:
+    branches: [main]
+    paths:
+      - "packages.txt"
+      - "files/**"
+      - "scripts/**"
+      - ".github/workflows/build-xy-c5.yml"
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ramips/mt7621 · xiaoyu_xy-c5
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: 清理磁盘空间
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: 检出构建脚手架
+        uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gettext git libncurses-dev libssl-dev python3-setuptools \
+            python3-pyelftools rsync swig unzip zlib1g-dev file wget ccache
+
+      - name: 缓存 ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-xyc5-${{ inputs.source_ref || 'fanchmwrt-25.12.6' }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-xyc5-${{ inputs.source_ref || 'fanchmwrt-25.12.6' }}-
+            ccache-xyc5-
+
+      - name: 编译固件
+        env:
+          INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+        run: bash scripts/build.sh
+
+      - name: 构建结果概览
+        if: always()
+        run: |
+          echo "### 产物" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh artifacts 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || echo "无产物" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传固件
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fanchmwrt-xy-c5
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            openwrt/logs
+          if-no-files-found: ignore
+          retention-days: 7

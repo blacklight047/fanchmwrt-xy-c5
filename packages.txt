@@ -1,0 +1,30 @@
+# 每行一个包名；# 开头为注释。构建时转成 CONFIG_PACKAGE_<name>=y 再 make defconfig。
+# ---- LuCI 中文 ----
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+# ---- HomeProxy（ImmortalWrt 源，sing-box 内核）----
+luci-app-homeproxy
+luci-i18n-homeproxy-zh-cn
+sing-box
+kmod-nft-tproxy
+kmod-nft-socket
+kmod-tun
+ucode-mod-digest
+# ---- UPnP ----
+luci-app-upnp
+luci-i18n-upnp-zh-cn
+miniupnpd-nftables
+# ---- Extroot 扩容依赖链（USB/SATA 块设备 -> 文件系统 -> 挂载 -> 格式化工具）----
+kmod-usb-core
+kmod-usb-storage
+kmod-usb-storage-uas
+kmod-scsi-core
+kmod-fs-ext4
+kmod-fs-vfat
+kmod-nls-utf8
+e2fsprogs
+fdisk
+blkid
+lsblk
+block-mount
