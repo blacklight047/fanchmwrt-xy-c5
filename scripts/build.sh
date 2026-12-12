@@ -68,17 +68,10 @@ CONFIG_TARGET_ramips=y
 CONFIG_TARGET_ramips_mt7621=y
 CONFIG_TARGET_ramips_mt7621_DEVICE_xiaoyu_xy-c5=y
 CONFIG_CCACHE=y
-
-# 默认 LAN 地址改为 10.0.0.1：由 base-files 生成 /etc/board.d/99-lan-ip，
-# 在 preinit 阶段写进 board.json，config_generate 据此生成 /etc/config/network。
-# PREINIT_IP 同时决定 failsafe 模式的地址，两者保持一致。
-CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y
-CONFIG_TARGET_PREINIT_IP="10.0.0.1"
-CONFIG_TARGET_PREINIT_BROADCAST="10.0.0.255"
 EOF
 
-# 固件内软件源：替换 base-files 里的 VERSION_REPO 默认值
-printf 'CONFIG_VERSION_REPO="%s"\n' "$VERSION_REPO" >> .config
+# 固件内软件源：走 make 命令行变量 VERSION_REPO（见下方 make 调用）。
+# 不用 CONFIG_VERSION_REPO，因为它的 prompt 挂在 IMAGEOPT/VERSIONOPT 后，defconfig 会重置为默认值。
 
 while IFS= read -r pkg || [ -n "$pkg" ]; do
 	pkg="${pkg%%#*}"
@@ -89,17 +82,12 @@ done < "$WORKSPACE/packages.txt"
 
 make defconfig
 
-# 默认 LAN 地址必须真的落到配置里；defconfig 丢掉选项就说明这套机制失效，
-# 与其偷偷回落到 192.168.1.1，不如在编译前直接报错
-if ! grep -qxF 'CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y' .config; then
-	echo "::error title=默认 LAN 地址未生效::CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT 未保留"
-	exit 1
-fi
-if ! grep -qxF 'CONFIG_TARGET_PREINIT_IP="10.0.0.1"' .config; then
-	echo "::error title=默认 LAN 地址未生效::CONFIG_TARGET_PREINIT_IP 不是 10.0.0.1"
-	exit 1
-fi
-echo "默认 LAN: 10.0.0.1/24（failsafe 地址一致）"
+# 注意：TARGET_PREINIT_IP / TARGET_DEFAULT_LAN_IP_FROM_PREINIT 这类镜像选项的 prompt
+# 挂在 IMAGEOPT/PREINITOPT 之后，defconfig 会把它们重置成默认值（实测会丢），
+# 所以默认 LAN 不走 kconfig，改用 files/ 覆盖层：
+#   files/etc/board.d/99-lan-ip   -> preinit 阶段写进 board.json，config_generate 据此生成 network
+#   files/lib/preinit/05_preinit_ip -> failsafe 地址同 10.0.0.1
+# 同理 CONFIG_VERSION_REPO 也会被丢，软件源改由命令行变量 VERSION_REPO 传入。
 
 log "包选择校验"
 missing=0
@@ -128,7 +116,7 @@ log "预下载源码包"
 make -j"$(nproc)" download || make -j"$(nproc)" download || true
 
 log "编译（-j$(nproc)）"
-make -j"$(nproc)" V=s 2>&1 | tee "$WORKSPACE/build.log"
+make -j"$(nproc)" V=s VERSION_REPO="$VERSION_REPO" 2>&1 | tee "$WORKSPACE/build.log"
 
 log "收集产物"
 mkdir -p "$WORKSPACE/artifacts"
@@ -137,6 +125,31 @@ for f in "$TARGET_DIR"/*.bin "$TARGET_DIR"/*.manifest "$TARGET_DIR"/sha256sums "
 	cp -v "$f" "$WORKSPACE/artifacts/"
 done
 cp -v .config "$WORKSPACE/artifacts/config.buildinfo" || true
+
+log "固件内容校验（rootfs 暂存区）"
+rootfs="$(ls -d build_dir/target-*/root-ramips 2>/dev/null | head -1 || true)"
+if [ -z "$rootfs" ]; then
+	echo "::warning title=未找到 rootfs::跳过固件内容校验"
+else
+	repo_host="$(printf '%s' "$VERSION_REPO" | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||')"
+	distfeeds="$rootfs/etc/apk/repositories.d/distfeeds.list"
+	if [ -f "$distfeeds" ]; then
+		echo "distfeeds 前 2 行:"
+		head -2 "$distfeeds"
+		if ! grep -qF "$repo_host" "$distfeeds"; then
+			echo "::error title=软件源未生效::distfeeds 里没有 $repo_host（期望 $VERSION_REPO）"
+			exit 1
+		fi
+		echo "软件源 OK: $repo_host"
+	else
+		echo "::warning title=缺少 distfeeds::$distfeeds 不存在"
+	fi
+	for f in etc/board.d/99-lan-ip lib/preinit/05_preinit_ip; do
+		[ -f "$rootfs/$f" ] || { echo "::error title=缺少文件::$f 没进固件"; exit 1; }
+		echo "OK  $f"
+	done
+	grep -q '10.0.0.1' "$rootfs/etc/board.d/99-lan-ip" || { echo "::error title=LAN 地址未改动::board.d/99-lan-ip 里没有 10.0.0.1"; exit 1; }
+fi
 
 echo
 echo "===== 镜像体积检查（上限 ${IMAGE_LIMIT} 字节 / 31.69 MiB）====="

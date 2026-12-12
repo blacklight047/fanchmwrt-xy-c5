@@ -25,11 +25,13 @@
 | 项 | 值 | 怎么来的 |
 |---|---|---|
 | 用户名 / 密码 | `root` / `password` | 源码 `package/base-files/files/etc/shadow`（`$5$` 哈希已用 openssl 对 `password` 复算一致），`/etc/passwd` 无 admin 账号 |
-| LAN | `10.0.0.1/24` | `.config` 里 `CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y` + `CONFIG_TARGET_PREINIT_IP="10.0.0.1"`，由 base-files 生成 `/etc/board.d/99-lan-ip` 写进 board.json，`config_generate` 据此生成 `/etc/config/network` |
-| failsafe 地址 | `10.0.0.1` | 同一个 `PREINIT_IP`，异常时进 failsafe 也是这个地址 |
+| LAN | `10.0.0.1/24` | `files/etc/board.d/99-lan-ip`：preinit 的 `board_detect` 把它写进 board.json，`config_generate` 据此生成 `/etc/config/network` |
+| failsafe 地址 | `10.0.0.1` | `files/lib/preinit/05_preinit_ip` 覆盖 base-files 生成的 `00_preinit.conf`（原值 192.168.1.1） |
 | DHCP 池 | `10.0.0.100` 起，150 个 | `config_generate` 默认值 |
 
-刷机时**不要**勾选「保留配置」，否则地址/密码沿用旧系统。编译脚本会在 `make defconfig` 后校验这两项，丢了就直接失败，不会悄悄回落到 192.168.1.1。
+不走 `CONFIG_TARGET_PREINIT_IP` / `CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT`：这两项的 prompt 挂在 `IMAGEOPT`/`PREINITOPT` 之后，`make defconfig` 会把它们重置成默认值（第 2 次构建就是这么失败的），所以改成文件覆盖，编译期不用猜 kconfig 行为。脚本在镜像打包后会检查 rootfs 暂存区里这两个文件是否真的存在。
+
+刷机时**不要**勾选「保留配置」，否则地址/密码沿用旧系统。
 
 ## UPnP 在光猫二级路由下的日志
 
@@ -51,7 +53,7 @@ WAN 拿到私网地址（光猫做 NAT）时，miniupnpd 每被客户端查询�
 | `upstream` | `https://downloads.openwrt.org/releases/25.12.6` | 官方源，国内较慢 |
 | `immortalwrt-nju` | `https://mirrors.nju.edu.cn/immortalwrt/releases/25.12.2` | ⚠️ 跨发行版：版本只到 25.12.2，包与 fanchmwrt 的 LuCI/内核不对应，仅供试验 |
 
-不设该输入时走 `openwrt-tuna`。fanchmwrt 自己的 git 源码 feed 在打包时被 `sed -i '/fanchmwrt/d'` 删除，固件里不会出现。内核是 fanchmwrt 自己编的，官方/镜像源的 `kmod-*` 与之 ABI 不保证一致；纯用户态包通常可用。
+不设该输入时走 `openwrt-tuna`。地址通过 `make VERSION_REPO=...` 传入（`CONFIG_VERSION_REPO` 会被 `defconfig` 重置，第 1 版固件因此实际用的是官方源）。fanchmwrt 自己的 git 源码 feed 在打包时被 `sed -i '/fanchmwrt/d'` 删除，固件里不会出现。内核是 fanchmwrt 自己编的，官方/镜像源的 `kmod-*` 与之 ABI 不保证一致；纯用户态包通常可用。脚本在打包后会直接读 rootfs 里的 `/etc/apk/repositories.d/distfeeds.list` 校验域名，不对就整个构建失败。
 
 **备用镜像**：`files/etc/uci-defaults/36-apk-mirror-fallback` 在首启时把当前主源的同路径地址再追加一套南大地址（已在南大单源时不动，重复执行不会重复追加）。apk 按列表顺序优先取主源，主源整体不可用时仍有南大索引可用。索引多下一份（约 1 MB），可在 `/etc/apk/repositories.d/distfeeds.list` 里直接删掉多余几行。
 

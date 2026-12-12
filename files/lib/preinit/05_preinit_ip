@@ -1,0 +1,4 @@
+# 默认 LAN 与 failsafe 地址统一到 10.0.0.1
+# （base-files 生成的 00_preinit.conf 写的是 192.168.1.1，这里在其之后覆盖）
+pi_ip="10.0.0.1"
+pi_broadcast="10.0.0.255"
