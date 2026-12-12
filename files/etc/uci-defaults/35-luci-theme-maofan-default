@@ -1,0 +1,11 @@
+#!/bin/sh
+# 把 Maofan 设为固件默认主题。
+# 主题包自带的 30-luci-theme-maofan 只做注册（写 luci.themes.Maofan），不主动切换；
+# 这里在它之后执行，把 mediaurlbase 指过去，保证首启就是 Maofan。
+uci -q set luci.themes.Maofan='/luci-static/maofan'
+uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+uci -q set luci.main.lang='zh_cn'
+uci commit luci
+
+rm -f /tmp/luci-indexcache.*
+exit 0

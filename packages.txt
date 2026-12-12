@@ -3,6 +3,13 @@
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
 luci-i18n-package-manager-zh-cn
+# ---- Web 服务器：nginx（首次启动自动停用 uhttpd，LuCI 走 uWSGI）----
+nginx-mod-luci
+# ---- Maofan 主题与仪表盘（源码包，构建时注入 package/maofan/）----
+luci-theme-maofan
+luci-app-maofan
+maofan-data
+maofan-stun
 # ---- HomeProxy（ImmortalWrt 源，sing-box 内核）----
 luci-app-homeproxy
 luci-i18n-homeproxy-zh-cn
