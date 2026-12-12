@@ -43,6 +43,20 @@ log "feeds update / install"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
+# WAN 侧是私网（光猫 NAT）时，miniupnpd 每次查询外部 IP 都打一条 WARNING，
+# 表现为日志刷屏。把这几条日志降到 DEBUG（默认 -v0 下 setlogmask 会丢弃），
+# 只有开 LuCI 的"附加日志"(log_output=1，即 -d) 时才看得到。
+log "注入 miniupnpd 日志降噪补丁"
+UPNP_MK="feeds/packages/net/miniupnpd/Makefile"
+UPNP_VER="$(sed -n 's/^PKG_VERSION:=//p' "$UPNP_MK" 2>/dev/null | head -1)"
+if [ "$UPNP_VER" = "2.3.9" ]; then
+	mkdir -p feeds/packages/net/miniupnpd/patches
+	cp "$WORKSPACE/patches/900-quiet-private-ip-log.patch" feeds/packages/net/miniupnpd/patches/
+	echo "miniupnpd $UPNP_VER：补丁已注入"
+else
+	echo "::warning title=UPnP 日志补丁未注入::miniupnpd 版本为 ${UPNP_VER:-未知}，补丁只对 2.3.9 验证过（日志可能继续刷屏）"
+fi
+
 log "注入 files/ 覆盖层（含 fwbuilder-extroot 插件）"
 mkdir -p files
 cp -a "$WORKSPACE/files/." files/
@@ -54,6 +68,13 @@ CONFIG_TARGET_ramips=y
 CONFIG_TARGET_ramips_mt7621=y
 CONFIG_TARGET_ramips_mt7621_DEVICE_xiaoyu_xy-c5=y
 CONFIG_CCACHE=y
+
+# 默认 LAN 地址改为 10.0.0.1：由 base-files 生成 /etc/board.d/99-lan-ip，
+# 在 preinit 阶段写进 board.json，config_generate 据此生成 /etc/config/network。
+# PREINIT_IP 同时决定 failsafe 模式的地址，两者保持一致。
+CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y
+CONFIG_TARGET_PREINIT_IP="10.0.0.1"
+CONFIG_TARGET_PREINIT_BROADCAST="10.0.0.255"
 EOF
 
 # 固件内软件源：替换 base-files 里的 VERSION_REPO 默认值
@@ -67,6 +88,18 @@ while IFS= read -r pkg || [ -n "$pkg" ]; do
 done < "$WORKSPACE/packages.txt"
 
 make defconfig
+
+# 默认 LAN 地址必须真的落到配置里；defconfig 丢掉选项就说明这套机制失效，
+# 与其偷偷回落到 192.168.1.1，不如在编译前直接报错
+if ! grep -qxF 'CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y' .config; then
+	echo "::error title=默认 LAN 地址未生效::CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT 未保留"
+	exit 1
+fi
+if ! grep -qxF 'CONFIG_TARGET_PREINIT_IP="10.0.0.1"' .config; then
+	echo "::error title=默认 LAN 地址未生效::CONFIG_TARGET_PREINIT_IP 不是 10.0.0.1"
+	exit 1
+fi
+echo "默认 LAN: 10.0.0.1/24（failsafe 地址一致）"
 
 log "包选择校验"
 missing=0

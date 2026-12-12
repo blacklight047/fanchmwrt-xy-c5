@@ -1,0 +1,29 @@
+diff --git a/miniupnpd.c b/miniupnpd.c
+index 00e71db..053f8e9 100644
+--- a/miniupnpd.c
++++ b/miniupnpd.c
+@@ -1181,7 +1181,7 @@ static void update_disable_port_forwarding(void)
+ 		int reserved = addr_is_reserved(&addr);
+ 		if (!disable_port_forwarding && reserved) {
+ 			if (GETFLAG(ALLOWPRIVATEIPV4MASK)) {
+-				syslog(LOG_WARNING, "IGNORED : Reserved / private IP address %s on ext interface %s", if_addr, ext_if_name);
++				syslog(LOG_DEBUG, "IGNORED : Reserved / private IP address %s on ext interface %s", if_addr, ext_if_name);
+ 			} else {
+ 				syslog(LOG_WARNING, "Reserved / private IP address %s on ext interface %s: Port forwarding is impossible", if_addr, ext_if_name);
+ 				syslog(LOG_INFO, "You are probably behind NAT, enable option ext_perform_stun=yes to detect public IP address");
+diff --git a/upnpsoap.c b/upnpsoap.c
+index 739e625..f59a24b 100644
+--- a/upnpsoap.c
++++ b/upnpsoap.c
+@@ -371,9 +371,9 @@ GetExternalIPAddress(struct upnphttp * h, const char * action, const char * ns)
+ 			ext_ip_addr[0] = '\0';
+ 		} else if (addr_is_reserved(&addr)) {
+ 			if (!GETFLAG(ALLOWPRIVATEIPV4MASK)) {
+-				syslog(LOG_WARNING, "IGNORED : private/reserved address %s is not suitable for external IP", ext_ip_addr);
++				syslog(LOG_DEBUG, "IGNORED : private/reserved address %s is not suitable for external IP", ext_ip_addr);
+ 			} else {
+-				syslog(LOG_NOTICE, "private/reserved address %s is not suitable for external IP", ext_ip_addr);
++				syslog(LOG_DEBUG, "private/reserved address %s is not suitable for external IP", ext_ip_addr);
+ 				ext_ip_addr[0] = '\0';
+ 			}
+ 		}
