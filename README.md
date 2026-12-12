@@ -33,6 +33,8 @@
 
 不设该输入时走 `openwrt-tuna`。fanchmwrt 自己的 git 源码 feed 在打包时被 `sed -i '/fanchmwrt/d'` 删除，固件里不会出现。内核是 fanchmwrt 自己编的，官方/镜像源的 `kmod-*` 与之 ABI 不保证一致；纯用户态包通常可用。
 
+**备用镜像**：`files/etc/uci-defaults/36-apk-mirror-fallback` 在首启时把当前主源的同路径地址再追加一套南大地址（已在南大单源时不动，重复执行不会重复追加）。apk 按列表顺序优先取主源，主源整体不可用时仍有南大索引可用。索引多下一份（约 1 MB），可在 `/etc/apk/repositories.d/distfeeds.list` 里直接删掉多余几行。
+
 ## 用法
 
 1. Actions → 「构建 XiaoYu XY-C5 固件」→ Run workflow（可改 `source_ref` 换分支）。
