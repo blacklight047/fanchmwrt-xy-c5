@@ -9,7 +9,6 @@ WORKSPACE="${GITHUB_WORKSPACE:-$PWD}"
 SOURCE_REPO="${SOURCE_REPO:-https://github.com/fanchmwrt/fanchmwrt}"
 SOURCE_REF="${INPUT_SOURCE_REF:-fanchmwrt-25.12.6}"
 HOMEPROXY_REPO="${HOMEPROXY_REPO:-https://github.com/immortalwrt/homeproxy}"
-MAOFAN_REPO="${MAOFAN_REPO:-https://github.com/huladabang/luci-theme-maofan}"
 BUILD_ROOT="$WORKSPACE/openwrt"
 
 # 固件内 /etc/apk/repositories.d/distfeeds.list 指向的软件源（%U）
@@ -33,11 +32,6 @@ cd "$BUILD_ROOT"
 
 log "注入 HomeProxy 包（luci-app-homeproxy，本地包形式）"
 git clone --depth 1 "$HOMEPROXY_REPO" package/luci-app-homeproxy
-
-log "注入 Maofan 主题包（luci-theme-maofan / luci-app-maofan / maofan-data / maofan-stun）"
-git clone --depth 1 "$MAOFAN_REPO" /tmp/maofan-src
-mkdir -p package/maofan
-cp -a /tmp/maofan-src/packages/. package/maofan/
 
 log "feeds update / install"
 ./scripts/feeds update -a
@@ -103,7 +97,7 @@ done < "$WORKSPACE/packages.txt"
 
 # 关键项缺失就直接失败，避免产出一个"看起来成功但没功能"的固件
 for critical in luci-app-homeproxy sing-box luci-app-upnp block-mount kmod-fs-ext4 \
-	nginx-mod-luci luci-theme-maofan luci-app-maofan maofan-data; do
+	nginx-mod-luci; do
 	if ! grep -qxF "CONFIG_PACKAGE_$critical=y" .config; then
 		echo "::error title=关键包缺失::$critical 未进入固件"
 		exit 1
