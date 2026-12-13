@@ -51,10 +51,42 @@ else
 	echo "::warning title=UPnP 日志补丁未注入::miniupnpd 版本为 ${UPNP_VER:-未知}，补丁只对 2.3.9 验证过（日志可能继续刷屏）"
 fi
 
+# 25.12 的 feeds 里 miniupnpd.init 不认 ext_allow_private_ipv4，也不支持 use_stun=allow-filtered。
+# 结果：WAN 是光猫私网地址时守护进程判定"端口转发不可能"，disable_port_forwarding=1，
+# 所有 AddPortMapping 直接 501。这里就地补两处（幂等，重复执行不会叠加）。
+log "修补 miniupnpd 启动脚本（私网 WAN 允许转发 / STUN allow-filtered）"
+UPNP_INIT="feeds/packages/net/miniupnpd/files/miniupnpd.init"
+if [ -f "$UPNP_INIT" ]; then
+	if ! grep -q 'ext_allow_private_ipv4' "$UPNP_INIT"; then
+		sed -i '/upnpd_write_bool ipv6_disable/a upnpd_write_bool ext_allow_private_ipv4 0' "$UPNP_INIT"
+		echo "  已补 ext_allow_private_ipv4 传递"
+	fi
+	if ! grep -q 'allow-filtered' "$UPNP_INIT"; then
+		# config_get_bool 只认 0/1，use_stun=allow-filtered 会被写成 ext_perform_stun=no，
+		# 所以单独覆盖这一行（先删掉刚写的 no，再追加正确值，避免同名键重复）
+		sed -i '/upnpd_write_bool use_stun 0 ext_perform_stun/a [ "$(uci -q get upnpd.config.use_stun)" = "allow-filtered" ] \&\& sed -i "/^ext_perform_stun=/d" "$conf" \&\& echo "ext_perform_stun=allow-filtered" >> "$conf"' "$UPNP_INIT"
+		# use_stun 可能是字符串，-eq 会报 "integer expression expected"
+		sed -i 's/\[ "\$use_stun" -eq 0 \]/[ "$use_stun" = "0" ]/' "$UPNP_INIT"
+		echo "  已补 use_stun=allow-filtered"
+	fi
+	sh -n "$UPNP_INIT" || { echo "::error title=miniupnpd init 语法错误::修补后 sh -n 未通过"; exit 1; }
+	grep -q 'allow-filtered' "$UPNP_INIT" || { echo "::error title=UPnP 修补失败::init 里仍没有 allow-filtered"; exit 1; }
+	grep -q 'ext_allow_private_ipv4' "$UPNP_INIT" || { echo "::error title=UPnP 修补失败::init 里仍没有 ext_allow_private_ipv4"; exit 1; }
+else
+	echo "::warning title=找不到 miniupnpd.init::$UPNP_INIT 不存在，UPnP 私网转发修复未生效"
+fi
+
 log "注入 files/ 覆盖层（含 fwbuilder-extroot 插件）"
 mkdir -p files
 cp -a "$WORKSPACE/files/." files/
 chmod +x files/usr/libexec/rpcd/luci.fwbuilder-extroot
+# 把修补后的 init 脚本也放进覆盖层：无论 files/ 与安装包谁后落地，最终生效的都是带修复的版本
+if [ -f "$UPNP_INIT" ]; then
+	mkdir -p files/etc/init.d
+	cp "$UPNP_INIT" files/etc/init.d/miniupnpd
+	chmod +x files/etc/init.d/miniupnpd
+	echo "  已覆盖 files/etc/init.d/miniupnpd"
+fi
 
 log "生成 .config"
 cat > .config <<'EOF'
@@ -99,8 +131,7 @@ while IFS= read -r pkg || [ -n "$pkg" ]; do
 done < "$WORKSPACE/packages.txt"
 
 # 关键项缺失就直接失败，避免产出一个"看起来成功但没功能"的固件
-for critical in luci-app-homeproxy sing-box luci-app-upnp block-mount kmod-fs-ext4 \
-	nginx-mod-luci; do
+for critical in luci-app-homeproxy sing-box luci-app-upnp block-mount kmod-fs-ext4; do
 	if ! grep -qxF "CONFIG_PACKAGE_$critical=y" .config; then
 		echo "::error title=关键包缺失::$critical 未进入固件"
 		exit 1
@@ -146,6 +177,19 @@ else
 		echo "OK  $f"
 	done
 	grep -q '10.0.0.1' "$rootfs/etc/board.d/99-lan-ip" || { echo "::error title=LAN 地址未改动::board.d/99-lan-ip 里没有 10.0.0.1"; exit 1; }
+
+	if [ -f "$rootfs/etc/init.d/miniupnpd" ]; then
+		grep -q 'allow-filtered' "$rootfs/etc/init.d/miniupnpd" || \
+			{ echo "::error title=UPnP 修复未进固件::/etc/init.d/miniupnpd 里没有 allow-filtered"; exit 1; }
+		grep -q 'ext_allow_private_ipv4' "$rootfs/etc/init.d/miniupnpd" || \
+			{ echo "::error title=UPnP 修复未进固件::/etc/init.d/miniupnpd 里没有 ext_allow_private_ipv4"; exit 1; }
+		echo "OK  etc/init.d/miniupnpd（私网 WAN 允许转发 + allow-filtered）"
+	else
+		echo "::warning title=缺少 miniupnpd init::/etc/init.d/miniupnpd 不在固件里（UPnP 未安装？）"
+	fi
+	[ -e "$rootfs/usr/sbin/uhttpd" ] || { echo "::error title=缺少 uhttpd::默认 Web 服务器不在固件里"; exit 1; }
+	[ ! -e "$rootfs/usr/sbin/nginx" ] || { echo "::error title=混入 nginx::要求只用 uhttpd，但固件里出现了 nginx"; exit 1; }
+	echo "OK  Web 服务器 uhttpd（无 nginx）"
 fi
 
 echo

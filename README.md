@@ -12,9 +12,9 @@
 ## 集成内容
 
 - **HomeProxy**：构建时把 [immortalwrt/homeproxy](https://github.com/immortalwrt/homeproxy) 克隆到 `package/luci-app-homeproxy` 现场编译，含 `sing-box`、`kmod-nft-tproxy`、`kmod-nft-socket`、`kmod-tun`、`ucode-mod-digest`、中文语言包。
-- **UPnP**：`luci-app-upnp` + `luci-i18n-upnp-zh-cn` + `miniupnpd-nftables`。默认仍是关闭状态（`/etc/config/upnpd` 里 `enabled 0`），在 LuCI 打开即可；配置已预先设 `ext_allow_private_ipv4=1`，WAN 侧是光猫私网地址时也能真正下发映射（否则全部返回 501）。
+- **UPnP**：`luci-app-upnp` + `luci-i18n-upnp-zh-cn` + `miniupnpd-nftables`。默认仍是关闭状态（`/etc/config/upnpd` 里 `enabled 0`），在 LuCI 打开即可。WAN 是光猫私网地址时的两处必要处理：`ext_allow_private_ipv4=1` 让映射不被拒；`use_stun=allow-filtered` 让守护进程在检测到上级 NAT 非 full-cone 时不自行关闭转发。这两项依赖构建时对 `miniupnpd.init` 的修补（见下），只写 uci 是不生效的。
 - **主题**：不集成第三方主题。Maofan（`luci-theme-maofan` / `luci-app-maofan` / `maofan-data` / `maofan-stun`）自带的看板面板与 fanchmwrt 内置面板冲突，已整体移除。默认用 fanchmwrt 自带主题 `luci-theme-fanchmwrt`（源码里 `package/fcm/luci-theme-fanchmwrt`，`LUCI_TITLE` 写明 default，`31_luci-theme-fanchmwrt` 首启把 `luci.main.mediaurlbase` 设为 `/luci-static/fanchmwrt`）；`files/etc/uci-defaults/35-luci-lang-zh-cn` 只把默认语言固定为 `zh_cn`。
-- **Web 服务器**：`nginx-mod-luci`（LuCI 走 uWSGI，首启自动停用 uhttpd），比 uhttpd 方案多占约 1.8 MB。
+- **Web 服务器**：不额外安装，用 FanchmWrt 默认的 `uhttpd`。曾集成 `nginx-mod-luci`（LuCI 走 uWSGI），已移除：nginx 的 `location = /` 会把根路径 302 到 `/cgi-bin/luci/`，老客户端（如 openappfilter App）按根路径登录因此拿不到会话 Cookie；uhttpd 没有这个问题。构建后会校验固件里有 `uhttpd`、没有 `nginx`。
 - **Extroot 扩容**：`files/` 覆盖层注入 `E:\Git\fwbuilder` 的 `fwbuilder-extroot` 插件（rpcd 后端 + LuCI 视图 + menu/acl），并预装依赖链 `kmod-usb-*` / `kmod-fs-ext4` / `e2fsprogs` / `fdisk` / `blkid` / `lsblk` / `block-mount`。
 - **中文界面**：`luci-i18n-base-zh-cn`、`luci-i18n-firewall-zh-cn`、`luci-i18n-package-manager-zh-cn`。
 
@@ -33,14 +33,19 @@
 
 刷机时**不要**勾选「保留配置」，否则地址/密码沿用旧系统。
 
-## UPnP 在光猫二级路由下的日志
+## UPnP 在光猫二级路由下（私网 WAN）
 
-WAN 拿到私网地址（光猫做 NAT）时，miniupnpd 每被客户端查询一次外部 IP 就打一条 `private/reserved address ... is not suitable for external IP`，看起来像刷屏。两处处理：
+WAN 拿到私网地址（光猫做 NAT）时，UPnP 会遇到两个独立问题，本仓库都在编译阶段处理：
 
-1. `files/etc/config/upnpd` 设 `ext_allow_private_ipv4 1`，映射不再被拒（否则每次 AddPortMapping 都是 `UPnPError 501`）。
-2. `patches/900-quiet-private-ip-log.patch` 把这三条日志从 `LOG_WARNING` / `LOG_NOTICE` 降到 `LOG_DEBUG`；miniupnpd 默认 `-v0` 会 `setlogmask(LOG_UPTO(LOG_NOTICE))` 丢弃 DEBUG，只有 LuCI 里勾「附加日志」才看得到。补丁只对 `miniupnpd 2.3.9` 注入，版本不符会 skip 并在日志里 warning。
+1. **日志刷屏**：`private/reserved address ... is not suitable for external IP` 每被客户端查询一次就打一条。`patches/900-quiet-private-ip-log.patch` 把这几条降到 `LOG_DEBUG`（默认 `-v0` 的 `setlogmask` 会丢弃），只有 LuCI 勾「附加日志」才看得到。补丁只对 `miniupnpd 2.3.9` 注入，版本不符会 skip 并 warning。
+2. **映射全被拒（501）**：25.12 feeds 的 `miniupnpd.init` 不把 `ext_allow_private_ipv4` 写进 `/var/etc/miniupnpd.conf`，也不认 `use_stun=allow-filtered`。守护进程因此判定「私网 WAN 不可转发」，`disable_port_forwarding=1`，`AddPortMapping` 一律返回 `UPnPError 501`。构建脚本在 `feeds/packages/net/miniupnpd/files/miniupnpd.init` 上就地补两处（幂等）：
+   - 追加 `upnpd_write_bool ext_allow_private_ipv4 0`；
+   - 追加一行：`use_stun` 为 `allow-filtered` 时输出 `ext_perform_stun=allow-filtered`，并把 `[ "$use_stun" -eq 0 ]` 改成字符串比较（`config_get_bool` 只认 0/1）。
+   修补后的脚本同时放进 `files/etc/init.d/miniupnpd`，无论 files 覆盖层与安装包谁后落地，最终生效的都是带修复的版本；打包后会校验 rootfs 里这份脚本确实含 `allow-filtered`。
 
-想让映射在公网上真正可用，还得在光猫上做 DMZ 或端口映射到本路由的 WAN，或者把光猫桥接后由路由直接拨号（那样 WAN 是公网地址，上述日志自然消失）。
+`files/etc/config/upnpd` 预置：`ext_allow_private_ipv4=1`、`use_stun=allow-filtered`、`stun_host=stun.miwifi.com`、`stun_port=3478`、`igdv1=1`（兼容只认 IGDv1 的老客户端）。
+
+实测（XY-C5 + 光猫 DHCP，WAN 192.168.2.2）：修补前 `AddPortMapping` 返回 501、租约文件不生成；修补后返回 200，`nft` 里 `upnp_prerouting`/`upnp_forward` 出现对应规则，从公网可连通映射端口。前提仍是光猫侧把入站导到路由器：**DMZ 指向路由器 WAN IP**，或光猫桥接后由路由 PPPoE 拨号。光猫不是 full-cone 时启动日志会有一条 `behind restrictive or symmetric NAT` 的警告，属正常，`allow-filtered` 已让转发继续工作。
 
 ## 固件内软件源（workflow 输入 `feed_repo`）
 

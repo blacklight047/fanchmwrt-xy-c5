@@ -13,6 +13,10 @@ config upnpd config
 	option igdv1			1
 	# WAN 侧是私有地址（光猫做 NAT）时仍允许下发端口映射，否则所有 AddPortMapping 都会 501 失败
 	option ext_allow_private_ipv4	1
+	# 光猫不是 full-cone 时守护进程会再次禁用转发；allow-filtered 让它继续工作（配合光猫 DMZ）
+	option use_stun			allow-filtered
+	option stun_host		stun.miwifi.com
+	option stun_port		3478
 
 config perm_rule
 	option action		allow

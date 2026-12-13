@@ -3,8 +3,8 @@
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
 luci-i18n-package-manager-zh-cn
-# ---- Web 服务器：nginx（首次启动自动停用 uhttpd，LuCI 走 uWSGI）----
-nginx-mod-luci
+# ---- Web 服务器：不额外装，用 FanchmWrt 默认的 uhttpd ----
+# （曾集成 nginx-mod-luci，因根路径被 nginx 302 且老 App 登录兼容性差，已移除）
 # ---- HomeProxy（ImmortalWrt 源，sing-box 内核）----
 luci-app-homeproxy
 luci-i18n-homeproxy-zh-cn
