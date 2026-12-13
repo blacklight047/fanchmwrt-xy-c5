@@ -1,0 +1,9 @@
+#!/bin/sh
+# 不集成第三方主题（Maofan 的面板与 fanchmwrt 自带看板冲突，已从固件移除）。
+# 主题回退到 fanchmwrt 自带的 luci-theme-fanchmwrt（其 31_luci-theme-fanchmwrt
+# 首启会把 luci.main.mediaurlbase 设成 /luci-static/fanchmwrt），这里只固定语言。
+uci -q set luci.main.lang='zh_cn'
+uci commit luci
+
+rm -f /tmp/luci-indexcache.*
+exit 0

@@ -13,7 +13,7 @@
 
 - **HomeProxy**：构建时把 [immortalwrt/homeproxy](https://github.com/immortalwrt/homeproxy) 克隆到 `package/luci-app-homeproxy` 现场编译，含 `sing-box`、`kmod-nft-tproxy`、`kmod-nft-socket`、`kmod-tun`、`ucode-mod-digest`、中文语言包。
 - **UPnP**：`luci-app-upnp` + `luci-i18n-upnp-zh-cn` + `miniupnpd-nftables`。默认仍是关闭状态（`/etc/config/upnpd` 里 `enabled 0`），在 LuCI 打开即可；配置已预先设 `ext_allow_private_ipv4=1`，WAN 侧是光猫私网地址时也能真正下发映射（否则全部返回 501）。
-- **Maofan 主题**：构建时把 [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) 的 `packages/` 拷进 `package/maofan/` 现场编译（`luci-theme-maofan` + `luci-app-maofan` + `maofan-data` + `maofan-stun`）；`files/etc/uci-defaults/35-luci-theme-maofan-default` 把 `luci.main.mediaurlbase` 指到 `/luci-static/maofan`，首启即为 Maofan（主题包自带脚本只注册、不切换）。
+- **主题**：不集成第三方主题。Maofan（`luci-theme-maofan` / `luci-app-maofan` / `maofan-data` / `maofan-stun`）自带的看板面板与 fanchmwrt 内置面板冲突，已整体移除。默认用 fanchmwrt 自带主题 `luci-theme-fanchmwrt`（源码里 `package/fcm/luci-theme-fanchmwrt`，`LUCI_TITLE` 写明 default，`31_luci-theme-fanchmwrt` 首启把 `luci.main.mediaurlbase` 设为 `/luci-static/fanchmwrt`）；`files/etc/uci-defaults/35-luci-lang-zh-cn` 只把默认语言固定为 `zh_cn`。
 - **Web 服务器**：`nginx-mod-luci`（LuCI 走 uWSGI，首启自动停用 uhttpd），比 uhttpd 方案多占约 1.8 MB。
 - **Extroot 扩容**：`files/` 覆盖层注入 `E:\Git\fwbuilder` 的 `fwbuilder-extroot` 插件（rpcd 后端 + LuCI 视图 + menu/acl），并预装依赖链 `kmod-usb-*` / `kmod-fs-ext4` / `e2fsprogs` / `fdisk` / `blkid` / `lsblk` / `block-mount`。
 - **中文界面**：`luci-i18n-base-zh-cn`、`luci-i18n-firewall-zh-cn`、`luci-i18n-package-manager-zh-cn`。
